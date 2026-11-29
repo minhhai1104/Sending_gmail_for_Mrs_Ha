@@ -55,6 +55,8 @@ class SendErrorKind(str, Enum):
     ATTACHMENT_IO = "attachment_io"
     ATTACHMENT_CHANGED = "attachment_changed"
     TRANSIENT_NETWORK = "transient_network"
+    DELIVERY_UNCERTAIN = "delivery_uncertain"
+    HISTORY_WRITE = "history_write"
     CANCELLED = "cancelled"
     UNKNOWN = "unknown"
 
@@ -304,6 +306,10 @@ class HistoryRecord:
     attachments: str
     status: str
     detail: str
+    message_id: str = ""
+    error_kind: str = ""
+    accepted_recipients: tuple[str, ...] = ()
+    refused_recipients: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

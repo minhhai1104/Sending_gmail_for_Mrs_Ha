@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import mimetypes
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any, Optional
@@ -120,9 +121,12 @@ class DispatchService:
     ) -> dict[str, Any]:
         if not (1 <= int(month) <= 12 and 2000 <= int(year) <= 2100):
             return {"ok": False, "message": "Tháng phải từ 1 đến 12 và năm phải hợp lệ."}
+        new_kind = SendKind.FINAL if kind_value == SendKind.FINAL.value else SendKind.DRAFT
+        if (int(month), int(year), new_kind) != self.current_period:
+            self._manual_overrides.clear()
         self._month = int(month)
         self._year = int(year)
-        self._kind = SendKind.FINAL if kind_value == SendKind.FINAL.value else SendKind.DRAFT
+        self._kind = new_kind
         self._period_reason = ""
         # Nếu đang chưa trỏ thư mục ngoài, thử quét thư mục con YYYY-MM của kỳ mới chọn
         cfg = self._config_repo.load_config()
@@ -242,6 +246,9 @@ class DispatchService:
         failed_norms = self._history_repo.failed_supplier_norms(
             self._month, self._year, self._kind.value
         )
+        unresolved_norms = self._history_repo.unresolved_supplier_norms(
+            self._month, self._year, self._kind.value
+        )
 
         # Kiểm tra logo cấu hình rõ ràng & tính dung lượng cộng dồn vào giới hạn 18 MB
         logo_path: Optional[Path] = None
@@ -300,6 +307,8 @@ class DispatchService:
             }
             errors = list(shared_errors)
             warnings: list[str] = []
+            if normalize_name(sup.name) in unresolved_norms:
+                errors.append("Có lần gửi chưa xác định kết quả. Cần đối soát lịch sử trước khi gửi lại để tránh trùng thư.")
 
             if not sup.recipients:
                 errors.append("Chưa nhập email người nhận.")
@@ -474,12 +483,13 @@ class DispatchService:
         only_visible: bool = False,
     ) -> dict[str, Any]:
         """Kiểm tra an toàn trước khi gửi — chống bẫy 'bộ lọc ẩn NCC vẫn gửi nhầm'."""
+        self.refresh_workspace()
         selected_set = set(selected_supplier_ids)
         visible_set = set(visible_supplier_ids) if visible_supplier_ids is not None else None
 
-        all_sendable = [
+        all_sendable = self._without_accepted_recipients([
             p for p in self._plans if p.supplier_id in selected_set and p.sendable
-        ]
+        ])
         hidden_checked = (
             [p for p in all_sendable if p.supplier_id not in visible_set]
             if visible_set is not None
@@ -500,14 +510,25 @@ class DispatchService:
 
     def get_failed_plans_for_retry(self) -> list[MailPlan]:
         """Lấy danh sách `MailPlan` của các NCC đang lỗi trong kỳ hiện tại (và đủ điều kiện gửi)."""
+        self.refresh_workspace()
         failed_norms = self._history_repo.failed_supplier_norms(
             self._month, self._year, self._kind.value
         )
-        return [
-            p
-            for p in self._plans
-            if p.sendable and normalize_name(p.supplier) in failed_norms
-        ]
+        return self._without_accepted_recipients([
+            p for p in self._plans if p.sendable and normalize_name(p.supplier) in failed_norms
+        ])
+
+    def _without_accepted_recipients(self, plans: list[MailPlan]) -> list[MailPlan]:
+        """Use the same durable recipient gate for both Send and Retry."""
+        accepted = self._history_repo.accepted_recipients(self._month, self._year, self._kind.value)
+        pending_plans = []
+        for plan in plans:
+            sent_to = accepted.get(normalize_name(plan.supplier), set())
+            recipients = [a for a in plan.recipients if a.lower() not in sent_to]
+            cc = [a for a in plan.cc if a.lower() not in sent_to]
+            if recipients or cc:
+                pending_plans.append(replace(plan, recipients=recipients, cc=cc))
+        return pending_plans
 
     # ------------------------------------------------------------------ Gửi thử an toàn (Test-to-Self)
 

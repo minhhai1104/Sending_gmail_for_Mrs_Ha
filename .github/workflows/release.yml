@@ -1,0 +1,92 @@
+name: Build & Publish OTA Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing version tag to build and publish (for example v3.1.2)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Build Windows App, Updater & Installer
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+    steps:
+      - name: Checkout the release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install application, build and test dependencies
+        run: python -m pip install ".[dev]"
+
+      - name: Verify tag matches the application version
+        run: python -c "import os, re; from app import __version__; tag = os.environ['RELEASE_TAG']; assert re.fullmatch(r'v\d+\.\d+\.\d+', tag) and tag == f'v{__version__}', 'Release tag must match app.__version__'"
+
+      - name: Run Ruff Linter
+        run: python -m ruff check app tests scripts main.py updater_runner.py
+
+      - name: Run Mypy Type Check
+        run: python -m mypy app main.py updater_runner.py
+
+      - name: Run complete suite with measured coverage
+        run: python -m pytest -v --cov --cov-report=term-missing --cov-fail-under=85
+
+      - name: Ensure Inno Setup is installed
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build App, Standalone Updater and Setup.exe
+        run: python scripts/build_exe.py
+
+      - name: Package complete onedir bundle and SHA-256 metadata
+        id: pkg
+        shell: pwsh
+        run: |
+          @'
+          import os
+          from pathlib import Path
+          from scripts.publish_release import DIST_DIR, ROOT, _package_ota_zip, _read_current_version
+
+          version = _read_current_version()
+          zip_path, metadata, sha256 = _package_ota_zip(version)
+          setup = DIST_DIR / f"Cai_dat_Gui_mail_Haesung_Vina_v{version}.exe"
+          if not setup.is_file():
+              raise SystemExit("Setup.exe was not produced; refusing an incomplete release")
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+              for name, value in (("zip_path", zip_path), ("metadata_path", metadata), ("setup_path", setup)):
+                  output.write(f"{name}={value.relative_to(ROOT).as_posix()}\n")
+              output.write(f"sha256={sha256}\n")
+          '@ | python -
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          fail_on_unmatched_files: true
+          body: |
+            ### Gmail Auto Mailer ${{ env.RELEASE_TAG }}
+            - Windows onedir app, standalone updater and per-user Setup.exe.
+            - User configuration and history remain in %LOCALAPPDATA%\GmailAutoMailer.
+
+            OTA ZIP SHA256: ${{ steps.pkg.outputs.sha256 }}
+          files: |
+            ${{ steps.pkg.outputs.zip_path }}
+            ${{ steps.pkg.outputs.metadata_path }}
+            ${{ steps.pkg.outputs.setup_path }}

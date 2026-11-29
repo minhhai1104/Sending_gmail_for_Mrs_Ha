@@ -1,4 +1,4 @@
-"""Kịch bản phát hành OTA v3.0: Quality Gate (ruff, mypy, pytest >=90%), Build --onedir + Setup.exe & GitHub Release."""
+"""Kịch bản phát hành OTA v3.0: Quality Gate (ruff, mypy, pytest >=85%), Build --onedir + Setup.exe & GitHub Release."""
 
 from __future__ import annotations
 
@@ -112,6 +112,13 @@ def _package_ota_zip(version: str) -> tuple[Path, Path, str]:
     return zip_path, version_json, zip_hash
 
 
+def _run_quality_gate() -> None:
+    """Run checks separately from build, git and release publication."""
+    _run([sys.executable, "-m", "ruff", "check", "app", "tests", "scripts", "main.py", "updater_runner.py"])
+    _run([sys.executable, "-m", "mypy", "app", "main.py", "updater_runner.py"])
+    _run([sys.executable, "-m", "pytest", "-v", "--cov", "--cov-report=term-missing", "--cov-fail-under=85"])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Đóng gói & phát hành OTA v3.0 lên GitHub Releases")
     parser.add_argument("--version", type=str, default="", help="Phiên bản mới (ví dụ 3.0.0)")
@@ -127,9 +134,7 @@ def main() -> int:
     print(f"=== Chuẩn bị phát hành phiên bản {tag} ===")
 
     # Cổng kiểm định chất lượng bắt buộc
-    _run([sys.executable, "-m", "ruff", "check", "app", "tests", "scripts", "main.py", "updater_runner.py"])
-    _run([sys.executable, "-m", "mypy", "app", "main.py", "updater_runner.py"])
-    _run([sys.executable, "-m", "pytest", "-v", "--cov-fail-under=85"])
+    _run_quality_gate()
 
     setup_exe = DIST_DIR / f"Cai_dat_Gui_mail_Haesung_Vina_v{version}.exe"
     if args.build or not (APP_BUNDLE_DIR / "Gui_mail_nha_cung_cap.exe").is_file():

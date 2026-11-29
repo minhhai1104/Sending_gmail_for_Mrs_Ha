@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gmail-auto-mailer"
-version = "3.1.1"
+version = "3.1.2"
 description = "Ứng dụng gửi email hàng loạt hàng tháng cho nhà cung cấp — Zero-Manual Enterprise (Haesung Vina)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -25,7 +25,20 @@ dev = [
     "ruff>=0.5.0",
     "mypy>=1.10.0",
     "pyinstaller>=6.0.0",
+    "setuptools>=68.0",
+    "wheel",
 ]
+
+[tool.setuptools]
+py-modules = ["main", "updater_runner"]
+
+[tool.setuptools.packages.find]
+include = ["app", "app.*", "assets"]
+namespaces = true
+
+[tool.setuptools.package-data]
+"app.ui" = ["web/*.html", "web/*.css", "web/*.js"]
+assets = ["*.ico", "*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import uuid
+from dataclasses import replace
 from typing import Callable, Optional
 
 from ..adapters.smtp_mailer import MailTransportError, generate_message_id
@@ -216,6 +217,23 @@ class BatchRunner:
 
         _emit_progress(plans[0].supplier if plans else "")
 
+        def _record(plan: MailPlan, result: SendResult) -> bool:
+            try:
+                return self._history.record(plan, result, month, year, kind.value, batch_id=batch_id)
+            except Exception:
+                return False
+
+        def _history_error(plan: MailPlan, message_id: str, attempted: bool) -> SendResult:
+            detail = (
+                "Kết quả SMTP chưa được lưu; cần đối soát trước khi gửi lại."
+                if attempted else "Email này chưa được gửi vì không lưu được dấu vết trước khi gửi."
+            )
+            return SendResult(
+                supplier=plan.supplier, ok=False,
+                message=f"Đã dừng đợt gửi vì lỗi ghi lịch sử. {detail}",
+                error_kind=SendErrorKind.HISTORY_WRITE, message_id=message_id,
+            )
+
         try:
             with self._transport.open_session(settings, app_password) as session:
                 for idx, plan in enumerate(plans):
@@ -224,18 +242,24 @@ class BatchRunner:
 
                     _emit_progress(plan.supplier)
                     msg_id = generate_message_id(settings.sender)
-                    result = self._send_single_with_retry(
-                        session=session,
-                        plan=plan,
-                        message_id=msg_id,
-                        max_retries=settings.max_retries,
-                        app_password=app_password,
+                    pending = SendResult(
+                        supplier=plan.supplier, ok=False,
+                        message="Chưa xác định kết quả gửi; cần đối soát nếu ứng dụng bị gián đoạn.",
+                        error_kind=SendErrorKind.DELIVERY_UNCERTAIN, message_id=msg_id,
                     )
-                    if result is None:
-                        break
-
-                    # BẮT BUỘC: Ghi bền vững vào SQLite NGAY TRÊN WORKER THREAD trước khi báo UI!
-                    self._history.record(plan, result, month, year, kind.value, batch_id=batch_id)
+                    if not _record(plan, pending):
+                        result = _history_error(plan, msg_id, attempted=False)
+                    else:
+                        sent_result = self._send_single_with_retry(
+                            session=session, plan=plan, message_id=msg_id,
+                            max_retries=settings.max_retries, app_password=app_password,
+                        )
+                        result = replace(sent_result, message_id=msg_id) if sent_result is not None else SendResult(
+                            supplier=plan.supplier, ok=False, message="Đã hủy trước khi thử gửi lại.",
+                            error_kind=SendErrorKind.CANCELLED, message_id=msg_id,
+                        )
+                        if not _record(plan, result):
+                            result = _history_error(plan, msg_id, attempted=True)
 
                     results.append(result)
                     completed += 1
@@ -243,11 +267,15 @@ class BatchRunner:
                         ok_count += 1
                     else:
                         fail_count += 1
-                        failed_plans.append(plan)
+                        if result.error_kind not in {SendErrorKind.HISTORY_WRITE, SendErrorKind.DELIVERY_UNCERTAIN}:
+                            failed_plans.append(plan)
 
                     if on_item is not None:
                         on_item(plan, result)
                     _emit_progress(plan.supplier)
+
+                    if result.error_kind in {SendErrorKind.HISTORY_WRITE, SendErrorKind.DELIVERY_UNCERTAIN}:
+                        break
 
                     if self._wait_if_paused():
                         break
@@ -267,15 +295,17 @@ class BatchRunner:
                     message=err_msg,
                     error_kind=err_kind,
                 )
-                self._history.record(
-                    remaining_plan, fail_res, month, year, kind.value, batch_id=batch_id
-                )
+                if not _record(remaining_plan, fail_res):
+                    fail_res = _history_error(remaining_plan, "", attempted=False)
                 results.append(fail_res)
-                failed_plans.append(remaining_plan)
+                if fail_res.error_kind != SendErrorKind.HISTORY_WRITE:
+                    failed_plans.append(remaining_plan)
                 completed += 1
                 fail_count += 1
                 if on_item is not None:
                     on_item(remaining_plan, fail_res)
+                if fail_res.error_kind == SendErrorKind.HISTORY_WRITE:
+                    break
 
         final_state = BatchState.CANCELLED if self._cancel_event.is_set() else BatchState.DONE
         with self._lock:

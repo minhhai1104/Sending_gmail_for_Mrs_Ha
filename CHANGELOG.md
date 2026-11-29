@@ -4,6 +4,23 @@ Mọi thay đổi đáng chú ý của dự án **Ứng dụng Gửi Email Hàng
 
 ---
 
+## [3.1.2] - 2026-11-29 — "Mail Safety & Reliable Retry" (nhánh OpenCode)
+
+### Sửa lỗi
+- Khóa xung đột tên/bí danh nhà cung cấp độc lập thứ tự danh sách, bao gồm trường hợp khớp chính xác tên tệp; ngăn lưu tên/bí danh đụng nhà cung cấp khác.
+- Gửi lại từ workspace và lịch sử của kỳ hiện tại; xác thực lại trạng thái nhà cung cấp, tệp và người nhận thay vì dùng kế hoạch lỗi được giữ trong bộ nhớ.
+- Lưu kết quả chấp nhận/từ chối theo từng địa chỉ To/CC, cộng dồn qua các lần thử và sau khi khởi động lại; cả nút Gửi thường và Gửi lại đều loại các địa chỉ đã được chấp nhận. Hỗ trợ gửi nốt CC khi toàn bộ To đã nhận thành công.
+- Migration SQLite v2 chạy trong transaction, lưu Message-ID và dấu vết trước SMTP, cập nhật cùng bản ghi khi có kết quả. Lỗi ghi lịch sử dừng đợt gửi; kết quả chưa xác định bị khóa để đối soát, bao gồm lịch sử gửi một phần thiếu dữ liệu từ v3.1.1. Không cho đổi tên NCC khi còn lần gửi chưa xác định ở bất kỳ kỳ nào.
+- Không tự thử lại khi mất kết nối trong lúc nộp thư vì máy chủ có thể đã chấp nhận. Các lỗi mạng trước khi nộp thư và phản hồi SMTP từ chối tường minh vẫn được phân loại riêng.
+- Đọc tệp đính kèm một lần, kiểm tra SHA-256 trên chính payload được đưa vào MIME; giữ chuẩn tên tệp RFC 2047 hiện có.
+- Kích hoạt workflow tại `.github/workflows`, sửa cổng coverage và cấu hình đóng gói để cài từ mã nguồn/wheel có đủ tài nguyên.
+
+### Phạm vi
+- Bản vá mã nguồn trên nhánh `OpenCode`; không tự phát hành Git tag/GitHub Release hoặc gửi thư thật khi kiểm tra.
+- Lần gửi chưa xác định cần quản trị viên đối soát; chưa bổ sung thao tác xác nhận thủ công trong giao diện.
+
+---
+
 ## [3.1.1] - 2026-11-21 — "Domain Mail Attachment Compatibility"
 
 ### 🐛 Sửa Lỗi Khẩn Cấp (Mail Domain Doanh Nghiệp)

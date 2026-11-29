@@ -2,6 +2,7 @@
 
 > **Trạng thái**: Khóa hợp đồng triển khai `v3.0.0` (Locked Contract — Approved by Project Owner 21/11/2026)  
 > **Quản trị bởi**: `pm-agent` • `designer-agent` • `be-agent` • `fe-agent` • `tester-agent` • `qa-agent` • `devops-agent`
+> **Bổ sung v3.1.2 (29/11/2026)**: Bản vá an toàn được người dùng cho phép trên nhánh `OpenCode`; các điều khoản về lịch sử, gửi lại và xác thực payload dưới đây thay thế hành vi tương ứng của v3.1.1.
 
 ---
 
@@ -70,8 +71,11 @@ app/
   1. `app_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)`: lưu `sender`, `display_name`, `attach_dir`, `cc_json`, `logo_path`, `subject_tpl`, `body_tpl`, `excel_tpl`, `pdf_tpl`, `pacing_seconds`, `max_retries`, `theme`, `onboarding_completed`, `last_source_dir`. *(Tuyệt đối không lưu mật khẩu hay token vào bảng này!)*
   2. `suppliers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, norm_name TEXT NOT NULL UNIQUE, recipients_json TEXT NOT NULL, aliases_json TEXT NOT NULL DEFAULT '[]', note TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL DEFAULT 0)`
      - `norm_name = normalize_name(name)` dùng chung chuẩn `unicodedata.normalize("NFC", name).strip().lower()`.
-  3. `send_history(id INTEGER PRIMARY KEY AUTOINCREMENT, batch_id TEXT NOT NULL DEFAULT '', sent_at TEXT NOT NULL, month INTEGER NOT NULL, year INTEGER NOT NULL, kind TEXT NOT NULL, supplier TEXT NOT NULL, norm_supplier TEXT NOT NULL, recipients TEXT NOT NULL, subject TEXT NOT NULL, attachments TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL)`
-     - Index: `idx_history_period_norm(year, month, kind, status, norm_supplier)`.
+   3. `send_history(id INTEGER PRIMARY KEY AUTOINCREMENT, batch_id TEXT NOT NULL DEFAULT '', sent_at TEXT NOT NULL, month INTEGER NOT NULL, year INTEGER NOT NULL, kind TEXT NOT NULL, supplier TEXT NOT NULL, norm_supplier TEXT NOT NULL, recipients TEXT NOT NULL, subject TEXT NOT NULL, attachments TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL)`
+      - Index: `idx_history_period_norm(year, month, kind, status, norm_supplier)`.
+      - Migration v2 bổ sung `message_id`, `error_kind`, `accepted_recipients_json`, `refused_recipients_json`; unique index cho `message_id` không rỗng. Khóa bằng `BEGIN IMMEDIATE` trước đọc version, áp dụng DDL và ghi version trong cùng transaction để nâng cấp bị gián đoạn có thể chạy lại. Ghi dấu vết **Chưa xác định** trước SMTP, rồi cập nhật cùng bản ghi bằng Message-ID khi có kết quả.
+      - Kết quả chấp nhận To/CC được cộng dồn theo NCC và kỳ; lần gửi chưa xác định khóa NCC trong kỳ để đối soát. Lịch sử v1 “Gửi được 1 phần” cũng cần đối soát vì thiếu kết quả theo địa chỉ.
+      - Không cho đổi tên chuẩn hóa của NCC khi còn bất kỳ lần gửi chưa xác định nào; vẫn cho sửa thông tin liên hệ mà không đổi định danh.
      - Hỗ trợ truy vấn trực tiếp cho màn hình Lịch sử In-App (`query_history`, `failed_suppliers_in_period`, `period_summary`) và kết xuất báo cáo `Lich_su_gui.xlsx` (chạy trên Background Worker, giữ định dạng chuỗi `"09"` cho cột Tháng, chống CSV/Excel Formula Injection).
 
 ---
@@ -98,7 +102,8 @@ Với mỗi NCC đang bật và từng loại file cần thiết (Excel; thêm P
 2. **Khớp ranh giới từ (Token Boundary Match) — Longest-Match-First**:
    - Kiểm tra tên NCC và từng `alias` (đã chuẩn hóa NFC + lowercase) xuất hiện như một **token độc lập** (bao bởi đầu/cuối chuỗi hoặc ký tự ngăn cách không phải chữ/số: khoảng trắng, `.`, `_`, `-`, `(`, `)`, `[`, `]`).
    - Ưu tiên tên dài hơn trước (`T&T Logistics` > `T&T`, `HR Partner` > `HR`, `ACE2` > `ACE`, `AB` > `A`) để **chống đụng độ chuỗi con (Substring/Prefix Collision)**.
-   - **Kiểm tra chéo âm tính**: Nếu một file chứa token của >= 2 NCC khác nhau (sau khi loại quan hệ chuỗi con đã thắng dài nhất) → đánh dấu `CONFLICT` (**Tầng Đỏ — Khóa cứng cả 2 NCC**).
+    - **Kiểm tra chéo âm tính**: Nếu một file chứa token của >= 2 NCC khác nhau (sau khi loại quan hệ chuỗi con đã thắng dài nhất) → đánh dấu `CONFLICT` (**Tầng Đỏ — Khóa cứng cả 2 NCC**).
+    - Token tên/bí danh trùng nhau tại cùng vị trí vẫn thuộc tất cả NCC sở hữu; kiểm tra xung đột phải chạy trước cả nhánh `EXACT`, độc lập thứ tự danh sách. CRUD từ chối tên/bí danh trùng NCC khác; cấu hình cũ vẫn được kiểm tra khi khớp.
 3. **Phân tầng trạng thái `MatchStatus`**:
    - **`EXACT`** *(Tầng Xanh — Auto Ready)*: Khớp đúng 100% tên file render từ template (NFC).
    - **`AUTO_MATCHED`** *(Tầng Xanh — Auto Ready)*: Khớp duy nhất 1 file cùng loại qua Token Boundary Match với `name`/`aliases` + không lệch kỳ + không xung đột với NCC khác.
@@ -114,16 +119,17 @@ Với mỗi NCC đang bật và từng loại file cần thiết (Excel; thêm P
 
 ## 5. Hợp Đồng Lõi Gửi Mail, Lịch Sử & Telemetry (`app/adapters/smtp_mailer.py`, `app/application/batch_runner.py`)
 
-1. **TOCTOU Hash Pinning**: Mỗi `AttachmentMatch` lưu sẵn `sha256` tại thời điểm người dùng xem trước/xác nhận. Ngay trước khi gắn vào `EmailMessage`, `build_message()` đối chiếu lại `sha256` thực tế — nếu khác, hủy gửi NCC đó với lỗi `SendErrorKind.ATTACHMENT_CHANGED`.
+1. **TOCTOU Hash Pinning**: Mỗi `AttachmentMatch` lưu sẵn `sha256` tại thời điểm người dùng xem trước/xác nhận. `build_email_message()` đọc tệp một lần, tính SHA-256 trên chính payload byte được gắn vào MIME — nếu khác, hủy gửi NCC đó với lỗi `SendErrorKind.ATTACHMENT_CHANGED`. Giữ tên tệp RFC 2047 UTF-8 Base64 trên cả `Content-Type; name=` và `Content-Disposition; filename=`.
 2. **SMTP SSL (465) → STARTTLS (587) Fallback & Chống Gửi Trùng**:
    - Thử kết nối `SMTP_SSL(smtp.gmail.com, 465)` trước; nếu gặp lỗi mạng/timeout kết nối ban đầu (`OSError`), tự động thử `SMTP(smtp.gmail.com, 587)` + `starttls(context=ssl.create_default_context())`.
-   - Cố định header `Message-ID` cho mỗi `MailPlan` trước vòng lặp retry; gọi `server.noop()` kiểm tra socket sống trước khi gửi `DATA` để triệt tiêu nguy cơ retry gửi trùng sau `DATA`.
-   - Phân loại lỗi tường minh bằng `SendErrorKind` (`AUTH`, `RECIPIENT_REFUSED`, `PARTIAL_REFUSED`, `ATTACHMENT_IO`, `ATTACHMENT_CHANGED`, `TRANSIENT_NETWORK`, `UNKNOWN`) — không phân loại bằng chuỗi tiếng Việt.
+   - Cố định header `Message-ID` cho mỗi lần gửi trước vòng lặp retry; gọi `server.noop()` kiểm tra socket trước `DATA`. Message-ID và NOOP không bảo đảm chống trùng khi mất phản hồi sau `DATA`; mất kết nối trong lúc nộp thư phải là `DELIVERY_UNCERTAIN`, dừng đợt gửi và yêu cầu đối soát.
+   - Chỉ tự retry `TRANSIENT_NETWORK` (kết nối trước nộp thư hoặc phản hồi SMTP từ chối tạm thời tường minh). Phân loại riêng `AUTH`, `RECIPIENT_REFUSED`, `PARTIAL_REFUSED`, `ATTACHMENT_IO`, `ATTACHMENT_CHANGED`, `DELIVERY_UNCERTAIN`, `HISTORY_WRITE`, `UNKNOWN`.
+   - Nút gửi lại dựng kế hoạch từ workspace đã xác thực và lịch sử của **kỳ hiện tại**. Cả Gửi thường và Gửi lại đều loại địa chỉ To/CC đã được chấp nhận qua mọi lần thử, bao gồm sau khi khởi động lại; bỏ kế hoạch không còn địa chỉ nhận. Không phát sinh địa chỉ SMTP rỗng khi chỉ còn CC. Xóa manual override khi đổi kỳ/chế độ.
 3. **Explicit Logo & HTML Sanitization**:
    - Chỉ nhúng logo khi `settings.logo_path` được chọn rõ ràng và file tồn tại (cấm tự nhúng `APP_DIR/logo.png` âm thầm). Cộng dung lượng logo vào giới hạn `18 MB`.
    - Mọi nội dung HTML preview & gửi đi qua `nh3.clean(...)` với danh sách thẻ/thuộc tính an toàn (loại bỏ `<script>`, `on*`, `javascript:`, ảnh remote không cho phép).
 4. **Worker-Side Durable Commit & Pause-Aware Telemetry**:
-   - `BatchRunner` ghi kết quả vào `HistoryRepository` **ngay trên Worker Thread** ngay khi SMTP trả kết quả, TRƯỚC khi bắn sự kiện tiến độ về UI.
+   - `BatchRunner` commit dấu vết vào `HistoryRepository` **ngay trên Worker Thread trước SMTP**, rồi commit kết quả trước khi báo UI. Nếu ghi thất bại thì dừng đợt gửi, không tăng số thành công; dấu vết chưa cập nhật tiếp tục khóa việc gửi lại sau khi khởi động lại.
    - Khi đóng cửa sổ lúc đang gửi: kích hoạt `cancel_event` và chờ tối đa `5s` cho email hiện tại hoàn tất & commit DB (Graceful Shutdown).
    - Telemetry theo dõi `paused_seconds` tích lũy (tiêm `Clock` để `pytest` test tức thì trong `0ms`): `active_elapsed = (now - start) - paused_seconds`.
 5. **Gửi thử an toàn (`send_test_email`)**:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import email.policy
+import hashlib
 import hmac
 import mimetypes
 import smtplib
@@ -21,7 +22,6 @@ from typing import Optional
 from ..domain.models import GmailSettings, MailPlan, SendErrorKind, SendResult
 from ..domain.templating import build_html_body
 from ..domain.validation import redact_secrets
-from .fs_scanner import compute_file_sha256
 
 GMAIL_HOST = "smtp.gmail.com"
 GMAIL_SSL_PORT = 465
@@ -223,7 +223,8 @@ def build_email_message(
     """Dựng MIME Multipart (Plaintext + HTML đã sanitize + Logo CID tùy chọn + Đính kèm đã xác thực TOCTOU)."""
     msg = MIMEMultipart("mixed", policy=_NO_WRAP_COMPAT_POLICY)
     msg["From"] = _format_sender_header(settings.display_name, settings.sender)
-    msg["To"] = _format_address_list(plan.recipients)
+    if plan.recipients:
+        msg["To"] = _format_address_list(plan.recipients)
     if plan.cc:
         msg["Cc"] = _format_address_list(plan.cc)
     msg["Subject"] = Header(plan.subject, "utf-8", maxlinelen=75).encode()
@@ -275,22 +276,6 @@ def build_email_message(
                 SendErrorKind.ATTACHMENT_IO,
             )
 
-        # Kiểm tra TOCTOU: đối chiếu SHA-256 thực tế ngay trước khi gửi so với lúc người dùng duyệt
-        if verify_toctou and att.file.sha256:
-            try:
-                actual_hash = compute_file_sha256(file_path)
-            except OSError as exc:
-                raise MailTransportError(
-                    f"Không đọc được file đính kèm '{att.file.name}' (file đang bị khóa).",
-                    SendErrorKind.ATTACHMENT_IO,
-                ) from exc
-            if not hmac.compare_digest(actual_hash, att.file.sha256.lower()):
-                raise MailTransportError(
-                    f"File đính kèm '{att.file.name}' vừa bị thay đổi nội dung sau khi bạn xem trước. "
-                    "Đã dừng gửi để bảo vệ an toàn dữ liệu — vui lòng quét lại trước khi gửi.",
-                    SendErrorKind.ATTACHMENT_CHANGED,
-                )
-
         try:
             payload = file_path.read_bytes()
         except OSError as exc:
@@ -298,6 +283,16 @@ def build_email_message(
                 f"Không đọc được file đính kèm '{att.file.name}' (file đang bị khóa hoặc đã xóa).",
                 SendErrorKind.ATTACHMENT_IO,
             ) from exc
+
+        # Xác thực đúng bộ byte sẽ đính kèm, không mở lại đường dẫn sau khi kiểm tra hash.
+        if verify_toctou and att.file.sha256:
+            actual_hash = hashlib.sha256(payload).hexdigest()
+            if not hmac.compare_digest(actual_hash, att.file.sha256.lower()):
+                raise MailTransportError(
+                    f"File đính kèm '{att.file.name}' vừa bị thay đổi nội dung sau khi bạn xem trước. "
+                    "Đã dừng gửi để bảo vệ an toàn dữ liệu — vui lòng quét lại trước khi gửi.",
+                    SendErrorKind.ATTACHMENT_CHANGED,
+                )
 
         msg.attach(_build_binary_part(payload, att.file.name, disposition="attachment"))
 
@@ -398,6 +393,15 @@ class SmtpMailSession:
         try:
             refused = self._server.send_message(msg)
         except Exception as exc:
+            # SMTPException cũng kế thừa OSError; phản hồi từ chối tường minh vẫn được phân loại riêng.
+            if isinstance(exc, smtplib.SMTPServerDisconnected) or (
+                isinstance(exc, OSError) and not isinstance(exc, smtplib.SMTPException)
+            ):
+                raise MailTransportError(
+                    "Chưa xác định Gmail đã nhận email hay chưa do kết nối bị gián đoạn trong lúc gửi. "
+                    "Vui lòng đối soát trước khi gửi lại; hệ thống không tự gửi lại email này.",
+                    SendErrorKind.DELIVERY_UNCERTAIN,
+                ) from exc
             kind, err_msg = classify_smtp_error(exc, (self._password,))
             raise MailTransportError(err_msg, kind) from exc
 

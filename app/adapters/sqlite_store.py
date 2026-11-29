@@ -28,6 +28,7 @@ from ..domain.models import (
     MailPlan,
     MailTemplates,
     PeriodStats,
+    SendErrorKind,
     SendResult,
     Supplier,
 )
@@ -36,6 +37,7 @@ from .paths import get_db_path, get_default_attach_dir
 
 STATUS_OK = "Thành công"
 STATUS_FAIL = "Lỗi"
+STATUS_UNRESOLVED = "Chưa xác định"
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 _EXCEL_COLUMNS = [
     "Thời gian",
@@ -83,6 +85,8 @@ class SqliteAppStore:
 
     def _ensure_schema(self) -> None:
         with closing(self._connect()) as conn:
+            # SQLite DDL needs an explicit transaction to roll back interrupted upgrades.
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -100,6 +104,24 @@ class SqliteAppStore:
                 conn.execute(
                     "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
                     (1, datetime.now().isoformat(timespec="seconds")),
+                )
+            if current_ver < 2:
+                conn.execute("ALTER TABLE send_history ADD COLUMN message_id TEXT NOT NULL DEFAULT ''")
+                conn.execute("ALTER TABLE send_history ADD COLUMN error_kind TEXT NOT NULL DEFAULT ''")
+                conn.execute("ALTER TABLE send_history ADD COLUMN accepted_recipients_json TEXT NOT NULL DEFAULT '[]'")
+                conn.execute("ALTER TABLE send_history ADD COLUMN refused_recipients_json TEXT NOT NULL DEFAULT '[]'")
+                conn.execute("CREATE UNIQUE INDEX idx_history_message ON send_history(message_id) WHERE message_id <> ''")
+                # v1 stored partial outcomes only as prose; accepted addresses cannot be recovered safely.
+                conn.execute(
+                    "UPDATE send_history SET status = ?, error_kind = ?, detail = detail || ? "
+                    "WHERE status = ? AND detail LIKE ?",
+                    (STATUS_UNRESOLVED, SendErrorKind.DELIVERY_UNCERTAIN.value,
+                     " — Lịch sử cũ thiếu kết quả theo từng địa chỉ; cần đối soát trước khi gửi lại.",
+                     STATUS_FAIL, "Gửi được 1 phần (%"),
+                )
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                    (2, datetime.now().isoformat(timespec="seconds")),
                 )
             conn.commit()
 
@@ -443,19 +465,30 @@ class SqliteAppStore:
         batch_id: str = "",
     ) -> bool:
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        recipients_str = "; ".join(plan.recipients)
+        recipients_str = "; ".join(dict.fromkeys([*plan.recipients, *plan.cc]))
         attachments_str = "; ".join(
             att.file.name for att in plan.attachments if att.file is not None
         )
         status_str = STATUS_OK if result.ok else STATUS_FAIL
+        if result.error_kind == SendErrorKind.DELIVERY_UNCERTAIN:
+            status_str = STATUS_UNRESOLVED
+        accepted = result.accepted_recipients
+        if result.ok:
+            accepted = tuple(dict.fromkeys([*plan.recipients, *plan.cc]))
         try:
             with closing(self._connect()) as conn:
                 conn.execute(
                     """
                     INSERT INTO send_history (
                         batch_id, sent_at, month, year, kind, supplier, norm_supplier,
-                        recipients, subject, attachments, status, detail
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        recipients, subject, attachments, status, detail, message_id,
+                        error_kind, accepted_recipients_json, refused_recipients_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(message_id) WHERE message_id <> '' DO UPDATE SET
+                        sent_at = excluded.sent_at, status = excluded.status, detail = excluded.detail,
+                        error_kind = excluded.error_kind,
+                        accepted_recipients_json = excluded.accepted_recipients_json,
+                        refused_recipients_json = excluded.refused_recipients_json
                     """,
                     (
                         batch_id,
@@ -470,12 +503,49 @@ class SqliteAppStore:
                         attachments_str,
                         status_str,
                         result.message,
+                        result.message_id,
+                        result.error_kind.value,
+                        json.dumps(accepted, ensure_ascii=False),
+                        json.dumps(result.refused_recipients, ensure_ascii=False),
                     ),
                 )
                 conn.commit()
             return True
         except sqlite3.Error:
             return False
+
+    def accepted_recipients(self, month: int, year: int, kind: str) -> dict[str, set[str]]:
+        """Accumulate accepted addresses across partial attempts, including CC, after restart."""
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT norm_supplier, accepted_recipients_json, status, recipients FROM send_history "
+                "WHERE month = ? AND year = ? AND kind = ?",
+                (int(month), int(year), kind),
+            ).fetchall()
+        accepted: dict[str, set[str]] = {}
+        for row in rows:
+            addresses = json.loads(row["accepted_recipients_json"])
+            if not addresses and row["status"] == STATUS_OK:
+                addresses = row["recipients"].split(";")
+            accepted.setdefault(row["norm_supplier"], set()).update(a.strip().lower() for a in addresses if a.strip())
+        return accepted
+
+    def unresolved_supplier_norms(self, month: int, year: int, kind: str) -> set[str]:
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT norm_supplier FROM send_history "
+                "WHERE month = ? AND year = ? AND kind = ? AND status = ?",
+                (int(month), int(year), kind, STATUS_UNRESOLVED),
+            ).fetchall()
+        return {str(row["norm_supplier"]) for row in rows}
+
+    def has_unresolved_delivery(self, supplier: str) -> bool:
+        """Do not let a rename orphan an unresolved attempt from any period."""
+        with closing(self._connect()) as conn:
+            return conn.execute(
+                "SELECT 1 FROM send_history WHERE norm_supplier = ? AND status = ? LIMIT 1",
+                (normalize_name(supplier), STATUS_UNRESOLVED),
+            ).fetchone() is not None
 
     def sent_supplier_norms(self, month: int, year: int, kind: str) -> set[str]:
         """Trả về tập `norm_supplier` đã gửi thành công trong kỳ (chống lệch hoa/thường & NFC)."""
@@ -537,7 +607,8 @@ class SqliteAppStore:
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         sql = (
             "SELECT id, batch_id, sent_at, month, year, kind, supplier, "  # noqa: S608
-            "recipients, subject, attachments, status, detail "
+            "recipients, subject, attachments, status, detail, message_id, error_kind, "
+            "accepted_recipients_json, refused_recipients_json "
             f"FROM send_history {where} ORDER BY id DESC LIMIT ?"
         )
         params.append(max(1, min(int(limit), 5000)))
@@ -557,6 +628,10 @@ class SqliteAppStore:
                 attachments=str(r["attachments"]),
                 status=str(r["status"]),
                 detail=str(r["detail"]),
+                message_id=str(r["message_id"]),
+                error_kind=str(r["error_kind"]),
+                accepted_recipients=tuple(json.loads(r["accepted_recipients_json"])),
+                refused_recipients=tuple(json.loads(r["refused_recipients_json"])),
             )
             for r in rows
         ]

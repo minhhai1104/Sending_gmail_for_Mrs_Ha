@@ -301,9 +301,11 @@ class AppService:
     ) -> dict[str, Any]:
         cfg = self._config_repo.load_config()
         existing_norms = {
-            normalize_name(s.name)
+            normalize_name(term)
             for s in cfg.suppliers
             if supplier_id is None or s.id != supplier_id
+            for term in [s.name, *s.aliases]
+            if normalize_name(term)
         }
         recipients = (
             split_emails(";".join(recipients_raw))
@@ -317,6 +319,18 @@ class AppService:
         )
 
         errors = validate_supplier(name, recipients, existing_norms)
+        errors.extend(
+            f"Bí danh bị trùng với tên hoặc bí danh nhà cung cấp khác: {alias}"
+            for alias in aliases
+            if normalize_name(alias) in existing_norms
+        )
+        original = next((s for s in cfg.suppliers if s.id == supplier_id), None)
+        if (
+            original is not None
+            and normalize_name(name) != normalize_name(original.name)
+            and self._history_repo.has_unresolved_delivery(original.name)
+        ):
+            errors.append("Cần đối soát lần gửi chưa xác định trước khi đổi tên nhà cung cấp.")
         if errors:
             return {"ok": False, "message": errors[0], "errors": errors}
 
@@ -361,6 +375,16 @@ class AppService:
         if norm_new != normalize_name(target.name) and all(
             normalize_name(a) != norm_new for a in target.aliases
         ):
+            if any(
+                normalize_name(term) == norm_new
+                for supplier in cfg.suppliers
+                if supplier.id != supplier_id
+                for term in [supplier.name, *supplier.aliases]
+            ):
+                return {
+                    "ok": False,
+                    "message": f"Bí danh bị trùng với tên hoặc bí danh nhà cung cấp khác: {clean_alias}",
+                }
             target.aliases.append(clean_alias)
             self._config_repo.upsert_supplier(target)
         return {"ok": True, "aliases": target.aliases}

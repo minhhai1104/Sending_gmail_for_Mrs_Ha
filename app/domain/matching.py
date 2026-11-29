@@ -203,8 +203,9 @@ def _match_terms_in_stem(stem_norm: str, term_entries: list[tuple[str, int, str]
 
     Khi một chuỗi dài hơn (`T&T Logistics`, `HR Partner`, `ACE2`, `AB`) đã khớp tại vị trí `[start, end)`,
     khoảng vị trí đó bị chiếm dụng để chuỗi con ngắn hơn (`T&T`, `HR`, `ACE`, `A`) không khớp ké!
+    Cùng một khoảng khớp vẫn giữ mọi chủ sở hữu để phát hiện tên/bí danh trùng giữa các NCC.
     """
-    claimed_spans: list[tuple[int, int]] = []
+    claimed_spans: set[tuple[int, int]] = set()
     matched_suppliers: set[int] = set()
 
     # Sắp xếp giảm dần theo độ dài từ khóa -> Longest-Match-First
@@ -215,9 +216,11 @@ def _match_terms_in_stem(stem_norm: str, term_entries: list[tuple[str, int, str]
         pattern = _token_boundary_pattern(term_norm)
         for m in pattern.finditer(stem_norm):
             span = (m.start(), m.end())
-            if any(not (span[1] <= cs[0] or span[0] >= cs[1]) for cs in claimed_spans):
+            if span not in claimed_spans and any(
+                not (span[1] <= cs[0] or span[0] >= cs[1]) for cs in claimed_spans
+            ):
                 continue
-            claimed_spans.append(span)
+            claimed_spans.add(span)
             matched_suppliers.add(sup_idx)
     return matched_suppliers
 
@@ -351,6 +354,21 @@ def match_files_for_suppliers(
 
             typed_files = [f for f in valid_files if f.file_type == ftype]
 
+            # Xung đột tên/bí danh phải khóa cả file khớp chính xác tên mẫu.
+            token_hits = [f for f in typed_files if idx in file_matched_sups[f.path]]
+            cross_conflicts = [f for f in token_hits if len(file_matched_sups[f.path]) >= 2]
+            if cross_conflicts:
+                results[idx].append(
+                    AttachmentMatch(
+                        file_type=ftype,
+                        expected_name=expected_name,
+                        status=MatchStatus.CONFLICT,
+                        candidates=cross_conflicts,
+                        note="File chứa tên của nhiều nhà cung cấp cùng lúc — đã khóa gửi để chống gửi nhầm.",
+                    )
+                )
+                continue
+
             # 1) Tầng Xanh 1: EXACT match theo tên file mẫu đã render (NFC)
             exact_hits = [f for f in files_by_norm_name.get(expected_norm, []) if f.file_type == ftype]
             if len(exact_hits) == 1:
@@ -391,22 +409,7 @@ def match_files_for_suppliers(
                 continue
 
             # 2) Tầng Xanh 2: Word-Boundary Token Match + Longest-Match-First + Period Gate
-            token_hits = [f for f in typed_files if idx in file_matched_sups[f.path]]
             if token_hits:
-                # Kiểm tra xung đột: có file nào khớp đồng thời >= 2 NCC khác nhau không?
-                cross_conflicts = [f for f in token_hits if len(file_matched_sups[f.path]) >= 2]
-                if cross_conflicts:
-                    results[idx].append(
-                        AttachmentMatch(
-                            file_type=ftype,
-                            expected_name=expected_name,
-                            status=MatchStatus.CONFLICT,
-                            candidates=cross_conflicts,
-                            note="File chứa tên của nhiều nhà cung cấp cùng lúc — đã khóa gửi để chống gửi nhầm.",
-                        )
-                    )
-                    continue
-
                 # Kiểm tra kỳ tháng/năm trên các file khớp token
                 period_ok: list[ScannedFile] = []
                 period_wrong: list[ScannedFile] = []

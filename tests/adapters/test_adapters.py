@@ -93,7 +93,7 @@ class TestSqliteAppStore:
             mode = conn.execute("PRAGMA journal_mode;").fetchone()[0]
             assert mode.lower() == "wal"
             ver = conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]
-            assert ver == 1
+            assert ver == 2
 
         cfg = store.load_config()
         assert len(cfg.suppliers) == 7

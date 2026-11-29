@@ -68,7 +68,6 @@ class UiBridge:
         self._ota_downloading = False
         self._pending_release: Optional[ReleaseInfo] = None
         self._last_progress_push = 0.0
-        self._last_failed_plans: list[MailPlan] = []
 
     def attach_window(self, window: webview.Window) -> None:
         self._window = window
@@ -420,7 +419,7 @@ class UiBridge:
         if not pw:
             return {"ok": False, "message": "Chưa có Mật khẩu ứng dụng Gmail."}
 
-        plans = list(self._last_failed_plans) if self._last_failed_plans else self._dispatch.get_failed_plans_for_retry()
+        plans = self._dispatch.get_failed_plans_for_retry()
         if not plans:
             return {"ok": False, "message": "Không có nhà cung cấp nào đang lỗi cần gửi lại."}
         return self._launch_batch(cfg.settings, pw, plans)
@@ -428,7 +427,6 @@ class UiBridge:
     def _launch_batch(self, settings: Any, app_password: str, plans: list[MailPlan]) -> dict[str, Any]:
         month, year, kind = self._dispatch.current_period
         self._last_progress_push = 0.0
-        self._last_failed_plans = []
 
         def on_progress(prog: BatchProgress) -> None:
             now = time.monotonic()
@@ -464,7 +462,6 @@ class UiBridge:
             )
 
         def on_done(summary: BatchSummary) -> None:
-            self._last_failed_plans = list(summary.failed_plans)
             ws = self._dispatch.refresh_workspace()
             self.emit_event(
                 "batch:done",
