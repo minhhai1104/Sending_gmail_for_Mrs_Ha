@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Preserve Windows DPAPI, UI structure, native drag/drop boundary and RFC 2047 filenames.
-- No live SMTP, secrets, force pushes, or changes on master. Release publication was initially excluded; the user's later request on 2026-11-29 explicitly authorized a v3.1.2 test release.
+- No live SMTP, secrets, or force pushes. Release publication and master changes were initially excluded; the user authorized a test release on 2026-11-29 and integration into the primary branch with a production update on 2026-12-01. The repository's primary branch is `master`; no `main` branch exists.
 - New attempts must be persisted before SMTP; unresolved delivery must not auto-retry.
 - Keep the existing 85% coverage gate effective, not merely specified.
 
@@ -63,11 +63,19 @@
 - [x] Push `OpenCode` with upstream tracking, without force or tags.
 - [x] Verify `refs/heads/OpenCode` on origin equals local HEAD and report commit/check evidence.
 
-## Verification / Publication Complete (2026-11-29)
+## Verification / Publication Complete (updated 2026-12-01)
 
 - Full suite after review fixes: 157 passed; branch-enabled coverage 87.82% (gate 85%). Ruff, mypy (24 source files), JavaScript syntax and whitespace checks pass. Clean wheel/editable installations read all five UI/icon resources outside the source checkout. Final gate logs: `C:\Users\minhh\AppData\Local\Temp\opencode\opencode-v3.1.2-final-quality-huxxcn8w`.
 - Independent review reproduced four additional gaps. Added RED/GREEN regressions and fixed normal Send filtering, cross-period unresolved rename protection, CC-only SMTP envelopes, and atomic migration rollback/restart. Follow-up review confirmed the three dispatcher/storage findings; real stdlib SMTP tests and the full suite cover the envelope fix. History also retains CC targets for reconciliation when To is empty.
 - PyInstaller rebuilt the final main app and updater; valid archives, Windows FileVersion `3.1.2.0`, all four packaged web/icon resources and updater `--help` execution confirmed. Build-source app bytes match the final checkout. Log: `C:\Users\minhh\AppData\Local\Temp\opencode\opencode-v3.1.2-final-build-w57_l_1n\build.log`. Subsequently installed a signature-verified official Inno Setup compiler and successfully built Setup.exe. No live Gmail or GUI end-to-end verification.
 - Resolved the HTTPS identity blocker by authenticating as the user-requested account `minhhai1104` and setting a repository-local credential preference. Pushed source commit `9d9a50523f46183692572820bec415a0edfe1c5b` to `origin/OpenCode`; master remained unchanged.
-- User then authorized a test release. Published `v3.1.2` as a GitHub Pre-release (ID `462216985`) at the verified source commit, with installer, OTA ZIP and SHA-256 metadata. Downloaded all three public assets and verified their hashes against the local build and GitHub digests. Re-ran all 157 tests (87.82% coverage), Ruff and mypy before publication. v3.1.1 remains the latest stable release.
+- User then authorized a test release. Published `v3.1.2` as a GitHub Pre-release (ID `462216985`) at the verified source commit, with installer, OTA ZIP and SHA-256 metadata. Downloaded all three public assets and verified their hashes against the local build and GitHub digests. Re-ran all 157 tests (87.82% coverage), Ruff and mypy before publication. At trial publication time, v3.1.1 remained the latest stable release.
 - The tag triggered the automatic release workflow; cancelled only run `46245568401` and verified its completed/cancelled status, preserving the manually verified prerelease assets. Evidence: `C:\Users\minhh\AppData\Local\Temp\opencode\opencode-v3.1.2-prerelease-0hhr7jw1\publication-verified.json`.
+
+## Primary Branch Integration / Stable Update (2026-12-01)
+
+- User requested merging into the primary branch and publishing the update. Confirmed GitHub default branch is `master` and `main` is absent; fast-forwarded `master` to include all `OpenCode` commits and pushed without force.
+- Re-ran 157 tests on the merged result (87.82% coverage), Ruff and mypy; all passed. Runtime/build inputs match the existing v3.1.2 tag, so preserved the tested installer and ZIP.
+- Promoted existing release `462216985` to the latest stable v3.1.2, preserving its tag and three assets. Added the explicit OTA ZIP SHA256 line required by the existing updater parser.
+- Called the real update checker as version 3.1.1, received 3.1.2, downloaded the OTA ZIP through the application downloader and verified its SHA-256. Version 3.1.2 reports no further update. Downloaded and verified installer/metadata and checked ZIP contents against metadata. No real SMTP or installation into user data.
+- Stable verification evidence and fresh gate logs: `C:\Users\minhh\AppData\Local\Temp\opencode\opencode-v3.1.2-stable-og1zkniu\stable-verified.json`. Updated README/CHANGELOG and sprint memory to reflect stable publication.

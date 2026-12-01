@@ -4,7 +4,12 @@ Mọi thay đổi đáng chú ý của dự án **Ứng dụng Gửi Email Hàng
 
 ---
 
-## [3.1.2] - 2026-11-29 — "Mail Safety & Reliable Retry" (nhánh OpenCode)
+## [3.1.2] - 2026-12-01 — "Mail Safety & Reliable Retry"
+
+### Phát hành
+
+- Chuyển bản thử nghiệm ngày 29/11/2026 thành bản chính thức ngày 01/12/2026 và tích hợp `OpenCode` vào nhánh chính `master`.
+- Giữ nguyên bộ cài, gói ZIP và metadata đã xác minh; bản chính thức bổ sung SHA-256 đúng định dạng cho trình cập nhật OTA. Kiểm tra thực tế phát hiện v3.1.2 từ v3.1.1, tải gói và xác thực hash thành công.
 
 ### Sửa lỗi
 - Khóa xung đột tên/bí danh nhà cung cấp độc lập thứ tự danh sách, bao gồm trường hợp khớp chính xác tên tệp; ngăn lưu tên/bí danh đụng nhà cung cấp khác.
@@ -16,7 +21,7 @@ Mọi thay đổi đáng chú ý của dự án **Ứng dụng Gửi Email Hàng
 - Kích hoạt workflow tại `.github/workflows`, sửa cổng coverage và cấu hình đóng gói để cài từ mã nguồn/wheel có đủ tài nguyên.
 
 ### Phạm vi
-- Bản vá mã nguồn trên nhánh `OpenCode`; không tự phát hành Git tag/GitHub Release hoặc gửi thư thật khi kiểm tra.
+- Bản vá đã có trên nhánh chính `master` và GitHub Release v3.1.2; không gửi thư thật khi kiểm tra.
 - Lần gửi chưa xác định cần quản trị viên đối soát; chưa bổ sung thao tác xác nhận thủ công trong giao diện.
 
 ---

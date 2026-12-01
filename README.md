@@ -1,4 +1,4 @@
-# Gmail Auto Mailer v3.1 — Haesung Vina
+# Gmail Auto Mailer v3.1.2 — Haesung Vina
 
 ![Version](https://img.shields.io/badge/version-v3.1.2-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4.svg)
@@ -26,7 +26,7 @@
     - **Gửi thử về Gmail của tôi** (`[GỬI THỬ]`, xóa sạch CC, không ghi lịch sử), **SMTP SSL 465 → STARTTLS 587 fallback**, cố định `Message-ID`, **Smart Pacing** + **Exponential Backoff Retry**, **1-Click Gửi lại nhà bị lỗi**, và **Pause-Aware Telemetry**.
     - Bản vá v3.1.2 kiểm tra lại kỳ/cấu hình khi gửi lại, lưu kết quả theo từng địa chỉ To/CC và loại địa chỉ đã được chấp nhận ở cả nút Gửi thường và Gửi lại trong kỳ. Dấu vết gửi được commit trước SMTP; mất kết nối trong lúc nộp thư hoặc lỗi lưu kết quả sẽ khóa lần gửi chưa xác định để đối soát.
 5. **Bộ Cài 1-Click Chuyên Nghiệp & Cập Nhật OTA An Toàn**:
-   - Bộ cài Per-User `Cai_dat_Gui_mail_Haesung_Vina_v3.1.1.exe` (Inno Setup, không cần quyền Admin), icon thương hiệu Haesung Vina đa cỡ `.ico`, đầy đủ Windows Version Info, khởi động nhanh gấp 3 lần (`--onedir`).
+   - Bộ cài Per-User `Cai_dat_Gui_mail_Haesung_Vina_v3.1.2.exe` (Inno Setup, không cần quyền Admin), icon thương hiệu Haesung Vina đa cỡ `.ico`, đầy đủ Windows Version Info, khởi động nhanh gấp 3 lần (`--onedir`).
    - Cập nhật OTA 2 tiến trình (`updater.exe` thuần stdlib) bắt buộc xác thực **SHA-256** và **GitHub HTTPS domain allowlist**.
 
 ---
@@ -34,9 +34,12 @@
 ## Cài Đặt & Phát Triển
 
 ### Dành cho Người dùng cuối
-Nhánh `OpenCode` chứa bản vá mã nguồn **v3.1.2**, chưa công bố GitHub Release/bộ cài mới. Bộ cài v3.1.1 bên dưới thuộc bản phát hành trước.
 
-Tải và chạy file **`Cai_dat_Gui_mail_Haesung_Vina_v3.1.1.exe`** (xem thêm [HUONG_DAN.md](HUONG_DAN.md)).
+**v3.1.2** là bản phát hành chính thức từ ngày **01/12/2026**; các bản sửa từ `OpenCode` đã được tích hợp vào nhánh chính `master`.
+
+Trước khi nâng cấp, thoát ứng dụng và sao lưu `%LOCALAPPDATA%\GmailAutoMailer` vì bản này cập nhật cấu trúc lịch sử SQLite.
+
+Tải và chạy [**`Cai_dat_Gui_mail_Haesung_Vina_v3.1.2.exe`**](https://github.com/minhhai1104/Sending_gmail_for_Mrs_Ha/releases/download/v3.1.2/Cai_dat_Gui_mail_Haesung_Vina_v3.1.2.exe), hoặc kiểm tra cập nhật ngay trong ứng dụng. Gói ZIP và mã SHA-256 có tại [trang phát hành v3.1.2](https://github.com/minhhai1104/Sending_gmail_for_Mrs_Ha/releases/tag/v3.1.2) (xem thêm [HUONG_DAN.md](HUONG_DAN.md)).
 
 ### Dành cho Kỹ sư phát triển
 ```bash
